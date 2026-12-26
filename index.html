@@ -583,7 +583,7 @@
     let session = null;
     let allowed = false;
 
-    // Briefkästen sind eine eigenständige Ebene mit Supabase als Datenquelle.
+    // Briefkästen sind eine eigenständige Ebene mit Supabase als Datenquelle (Korrektur 2).
     const mb = id => document.getElementById(id);
     const mailboxLayer = L.layerGroup().addTo(map);
     let mailboxRows = new Map();
@@ -824,13 +824,29 @@
       startMailboxPlacement('move', mailboxDraft.original, count);
     };
 
-    // Vergleich mit dem ursprünglichen Datensatz schützt vor stillem Überschreiben
-    // zeitgleicher Änderungen anderer Helfer.
+    // UUID identifiziert den Standort. Eine sehr kleine Toleranz vermeidet
+    // Fehlkonflikte beim Vergleich von PostgreSQL- und JavaScript-Fließkommazahlen.
+    const mailboxCoordTolerance = 0.00000001;
     function matchOriginal(query, original) {
       query = query.eq('id', original.id)
-        .eq('latitude', original.latitude)
-        .eq('longitude', original.longitude);
+        .gte('latitude', original.latitude - mailboxCoordTolerance)
+        .lte('latitude', original.latitude + mailboxCoordTolerance)
+        .gte('longitude', original.longitude - mailboxCoordTolerance)
+        .lte('longitude', original.longitude + mailboxCoordTolerance);
       return original.count === null ? query.is('count', null) : query.eq('count', original.count);
+    }
+
+    async function explainMailboxMismatch(original) {
+      if (!original) return 'Supabase hat keine neue Markierung zurückgegeben.';
+      const { data: current, error } = await db.from('mailboxes')
+        .select('id,latitude,longitude,count').eq('id', original.id).maybeSingle();
+      if (error) return 'Standort konnte nicht überprüft werden: ' + error.message;
+      if (!current) return 'Der Standort wurde bereits gelöscht. Bitte schließe das Fenster.';
+      const changed = current.count !== original.count
+        || Math.abs(current.latitude - original.latitude) > mailboxCoordTolerance
+        || Math.abs(current.longitude - original.longitude) > mailboxCoordTolerance;
+      if (changed) return 'Der Standort wurde inzwischen verändert. Bitte schließe das Fenster und öffne ihn erneut.';
+      return 'Supabase hat keine Änderung zugelassen, obwohl der Standort unverändert ist. Bitte überprüfe deine Freischaltung; die Datenbankregeln bleiben aktiv.';
     }
 
     async function writeMailbox(remove = false) {
@@ -841,7 +857,17 @@
       if (!remove) {
         let count;
         try { count = readMailboxCount(); } catch { return; }
-        values = { latitude: draft.latitude, longitude: draft.longitude, count };
+        if (!draft.original) {
+          values = { latitude: draft.latitude, longitude: draft.longitude, count };
+        } else {
+          // Bei reiner Anzahländerung die gespeicherten Koordinaten nicht neu schreiben.
+          values = {};
+          if (draft.latitude !== draft.original.latitude || draft.longitude !== draft.original.longitude) {
+            values.latitude = draft.latitude;
+            values.longitude = draft.longitude;
+          }
+          if (count !== draft.original.count || !Object.keys(values).length) values.count = count;
+        }
       }
       mailboxBusy = true;
       updateMailboxControls();
@@ -854,7 +880,7 @@
         else query = db.from('mailboxes').insert(values);
         const { data, error } = await query.select('id,latitude,longitude,count').maybeSingle();
         if (error) throw error;
-        if (!data) throw new Error('Der Standort wurde inzwischen verändert oder du hast keine Bearbeitungsrechte mehr. Bitte schließe das Fenster und öffne ihn erneut.');
+        if (!data) throw new Error(await explainMailboxMismatch(draft.original));
         if (remove) mailboxRows.delete(data.id);
         else mailboxRows.set(data.id, data);
         drawMailboxes();
