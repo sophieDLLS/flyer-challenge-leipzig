@@ -360,6 +360,23 @@
     .mailbox-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; }
     .mailbox-toggle input { accent-color: #9333EA; width: 18px; height: 18px; }
     .mailbox-marker { background: #9333EA; color: white; border: 2px solid white; border-radius: 50%; display: grid; place-items: center; font: 700 12px Inter, sans-serif; box-shadow: 0 1px 4px #0005; }
+    /* Bedienung der eigenständigen Briefkastenebene. */
+    #mailboxAdd { color: #6b21a8; border-color: #d8b4fe; }
+    #mailboxPlacement { max-width: 1200px; margin: auto; padding: 8px 16px; background: #f3e8ff; color: #581c87; }
+    #mailboxPlacement:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+    #mailboxPlacement button { padding: 7px 10px; }
+    #mailboxInfo { font-size: 13px; color: #6b21a8; font-weight: 650; }
+    .mailbox-placing, .mailbox-placing .leaflet-interactive, .mailbox-placing .leaflet-marker-icon { cursor: crosshair !important; }
+    #mailboxEditor .panel { max-height: 90dvh; overflow-y: auto; }
+    #mailboxEditor [hidden] { display: none !important; }
+    #mailboxEditor label { display: block; margin-top: 12px; font-size: 14px; }
+    #mailboxCount { display: block; width: 100%; margin-top: 7px; }
+    #mailboxUnknown { width: 18px; height: 18px; accent-color: #9333EA; vertical-align: middle; }
+    #mailboxEditor .mailbox-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+    #mailboxEditor button { margin: 0; }
+    #mailboxSave { background: #7e22ce; color: white; border-color: #7e22ce; }
+    #mailboxDelete { color: #a61b27; }
+    #mailboxError { color: #a61b27; font-size: 13px; overflow-wrap: anywhere; min-height: 1.25em; }
   </style>
 </head>
 
@@ -438,6 +455,8 @@
 
     <label class="mailbox-toggle"><input type="checkbox" id="mailboxes" checked> Außenbriefkästen anzeigen</label>
 
+    <button id="mailboxAdd" type="button" hidden disabled>+ Briefkasten hinzufügen</button>
+
     <button id="login">Helfer-Anmeldung</button>
 
     <button id="logout" hidden>Abmelden</button>
@@ -451,6 +470,10 @@
        11. KARTE
        ======================================== -->
 
+  <div id="mailboxPlacement" hidden>
+    <strong id="mailboxPrompt"></strong>
+    <button id="mailboxCancelPlacement" type="button">Abbrechen</button>
+  </div>
   <div id="map"></div>
 
 
@@ -462,6 +485,8 @@
     Hinweis: Einzelne Straßenabschnitte können noch unvollständig sein.
   </div>
 
+
+  <div class="notice" id="mailboxInfo" role="status"></div>
 
   <!-- ========================================
        13. STATUSFENSTER
@@ -481,6 +506,25 @@
     </div>
   </div>
 
+
+  <div class="modal" id="mailboxEditor" role="dialog" aria-modal="true" aria-labelledby="mailboxTitle">
+    <div class="panel">
+      <strong id="mailboxTitle">Außenbriefkästen</strong>
+      <p id="mailboxReadOnly" hidden>Nur freigeschaltete Helfer können Markierungen bearbeiten.</p>
+      <form id="mailboxForm">
+        <label for="mailboxCount">Anzahl der Außenbriefkästen</label>
+        <input id="mailboxCount" type="number" inputmode="numeric" min="1" max="2147483647" step="1" placeholder="Anzahl">
+        <label><input id="mailboxUnknown" type="checkbox"> Anzahl unbekannt (?)</label>
+        <div id="mailboxError" role="status"></div>
+        <div class="mailbox-actions">
+          <button type="submit" id="mailboxSave">Speichern</button>
+          <button type="button" id="mailboxMove">Verschieben</button>
+          <button type="button" id="mailboxDelete">Löschen</button>
+          <button type="button" id="mailboxClose">Schließen</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- ========================================
        14. JAVASCRIPT-BIBLIOTHEK
@@ -520,26 +564,6 @@
 
     const map = L.map('map').setView([51.307, 12.378], 12);
 
-    // Separate, statische Briefkastenebene; unabhängig vom Straßenstatus.
-    const mailboxData = {"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378824,51.320261]},"properties":{"name":"?"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.390158772468569,51.294967698277944]},"properties":{"name":"?"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376248836517336,51.31219133251183]},"properties":{"name":"?"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378156,51.320314]},"properties":{"name":"?"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378762,51.316483]},"properties":{"name":"3"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382343,51.315511]},"properties":{"name":"6"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382354,51.315404]},"properties":{"name":"6"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382354,51.315263]},"properties":{"name":"6"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.385744,51.302954]},"properties":{"name":"6"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369098,51.318245]},"properties":{"name":"6"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376249,51.314058]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376265,51.314645]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376249,51.314484]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376249,51.314333]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376233,51.313937]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376233,51.3138]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376828,51.314499]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376828,51.314368]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376812,51.314224]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.37708,51.3141]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377064,51.313956]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377064,51.313819]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376775,51.313393]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376769,51.313246]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376775,51.313122]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376764,51.312977]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376748,51.31284]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379162,51.316462]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379417,51.316456]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379663,51.316473]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379934,51.316462]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380342,51.316399]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380621,51.316416]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380937,51.316396]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382241,51.315217]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382091,51.31523]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376817,51.315313]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376182,51.312272]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376187,51.312181]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376206,51.312052]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376184,51.311894]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376702,51.31143]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376705,51.311289]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376675,51.311157]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376681,51.311006]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376681,51.310873]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374613,51.317482]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374355,51.317494]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374074,51.317508]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374634,51.31679]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374937,51.31678]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.375173,51.31678]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.375444,51.316777]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.375691,51.316773]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.375975,51.316775]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368527,51.319928]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378759,51.31938]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378781,51.319213]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378802,51.319048]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378792,51.318878]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378781,51.318713]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379419,51.319374]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379446,51.319206]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379414,51.319045]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379446,51.318874]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379441,51.318713]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378808,51.319735]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378824,51.319916]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378824,51.320084]},"properties":{"name":"8"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.375975,51.315888]},"properties":{"name":"9"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377708,51.316481]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377526,51.316482]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377338,51.316485]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377145,51.316492]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376952,51.316492]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.392129,51.308779]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.392097,51.308605]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.392065,51.308531]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.392022,51.30841]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.39199,51.308256]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.392022,51.308189]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.392032,51.308055]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391957,51.307934]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391925,51.307612]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391925,51.307491]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391882,51.307377]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391839,51.30725]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.39185,51.307162]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391828,51.307028]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391807,51.306914]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.391786,51.3068]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378132,51.315326]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379435,51.318441]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380068,51.318425]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.38189,51.318961]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.381873,51.319105]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380996,51.319406]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380058,51.319411]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.371179,51.315589]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.371196,51.31543]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.371217,51.31527]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.371209,51.315115]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368444,51.319305]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368436,51.319137]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368197,51.317452]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368237,51.316995]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.36821,51.316844]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368197,51.316684]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.367253,51.320291]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.367296,51.320452]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.367349,51.32062]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.371067,51.316625]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.370796,51.316661]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369844,51.316701]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369535,51.316716]},"properties":{"name":"10"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.379693,51.309976]},"properties":{"name":"12"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.37314,51.317907]},"properties":{"name":"12"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.372279,51.315012]},"properties":{"name":"12"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376871,51.312545]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377263,51.312552]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369012,51.317021]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.36912,51.318409]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368465,51.319465]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368457,51.319641]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368342,51.318454]},"properties":{"name":"14"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.37307,51.315244]},"properties":{"name":"15"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.373076,51.315412]},"properties":{"name":"15"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369077,51.317994]},"properties":{"name":"15"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.365386,51.319939]},"properties":{"name":"15"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.365375,51.320187]},"properties":{"name":"15"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374921,51.317737]},"properties":{"name":"16"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369018,51.3173]},"properties":{"name":"16"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369061,51.317615]},"properties":{"name":"16"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.381871,51.316447]},"properties":{"name":"18"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380978,51.309852]},"properties":{"name":"18"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376202,51.309906]},"properties":{"name":"18"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.376195,51.309738]},"properties":{"name":"18"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.37855,51.315774]},"properties":{"name":"19"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382185,51.316452]},"properties":{"name":"20"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.382485,51.316446]},"properties":{"name":"20"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.368132,51.316155]},"properties":{"name":"21"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.374433,51.3165]},"properties":{"name":"22"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.373792,51.315858]},"properties":{"name":"24"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.375967,51.316492]},"properties":{"name":"25"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.381393,51.31841]},"properties":{"name":"26"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.380693,51.31843]},"properties":{"name":"27"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.381034,51.318426]},"properties":{"name":"27"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.369023,51.316731]},"properties":{"name":"27"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378239,51.319899]},"properties":{"name":"29"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.378239,51.320105]},"properties":{"name":"29"}},{"type":"Feature","geometry":{"type":"Point","coordinates":[12.377762,51.320385]},"properties":{"name":"29"}}]};
-    const mailboxLayer = L.geoJSON(mailboxData, {
-      pointToLayer: (feature, latlng) => {
-        const name = feature.properties.name;
-        const label = /^\d+$/.test(name) ? name : '?';
-        const marker = L.marker(latlng, { icon: L.divIcon({
-          className: 'mailbox-marker', html: label,
-          iconSize: [28, 28], iconAnchor: [14, 14]
-        }) });
-        marker.bindTooltip(label === '?' ? 'Außenbriefkästen: Anzahl unbekannt' : 'Außenbriefkästen: ' + label);
-        return marker;
-      }
-    }).addTo(map);
-    document.getElementById('mailboxes').addEventListener('change', event => {
-      if (event.target.checked) mailboxLayer.addTo(map);
-      else map.removeLayer(mailboxLayer);
-    });
-
-
     L.tileLayer(
       'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       {
@@ -558,6 +582,301 @@
     let selected = null;
     let session = null;
     let allowed = false;
+
+    // Briefkästen sind eine eigenständige Ebene mit Supabase als Datenquelle.
+    const mb = id => document.getElementById(id);
+    const mailboxLayer = L.layerGroup().addTo(map);
+    let mailboxRows = new Map();
+    let mailboxReady = false;
+    let mailboxPlacement = null;
+    let mailboxDraft = null;
+    let mailboxBusy = false;
+    let mailboxReloadRunning = null;
+    let mailboxReloadAgain = false;
+
+    function mailboxCanEdit() {
+      return !!(live && allowed && mailboxReady);
+    }
+
+    function updateMailboxControls() {
+      mb('mailboxAdd').hidden = !live || !allowed;
+      mb('mailboxAdd').disabled = !mailboxCanEdit() || mailboxBusy || !!mailboxPlacement;
+      if (!mailboxCanEdit() && mailboxPlacement) cancelMailboxPlacement();
+      if (mailboxDraft) updateMailboxForm();
+    }
+
+    function drawMailboxes() {
+      mailboxLayer.clearLayers();
+      for (const row of mailboxRows.values()) {
+        const label = Number.isInteger(row.count) && row.count > 0 ? String(row.count) : '?';
+        const diameter = Math.max(28, 12 + label.length * 8);
+        const description = label === '?' ? 'Außenbriefkästen: Anzahl unbekannt' : 'Außenbriefkästen: ' + label;
+        const marker = L.marker([row.latitude, row.longitude], {
+          icon: L.divIcon({
+            className: 'mailbox-marker', html: label,
+            iconSize: [diameter, diameter], iconAnchor: [diameter / 2, diameter / 2]
+          }),
+          title: description,
+          alt: description,
+          bubblingMouseEvents: false
+        });
+        marker.bindTooltip(description);
+        marker.on('click', event => {
+          if (mailboxPlacement) {
+            L.DomEvent.stopPropagation(event);
+            pickMailboxLocation(event.latlng);
+          } else {
+            openMailboxEditor(row);
+          }
+        });
+        mailboxLayer.addLayer(marker);
+      }
+    }
+
+    mb('mailboxes').addEventListener('change', event => {
+      if (event.target.checked) {
+        mailboxLayer.addTo(map);
+      } else {
+        cancelMailboxPlacement();
+        map.removeLayer(mailboxLayer);
+      }
+    });
+
+    function reloadMailboxes() {
+      if (!live) return Promise.resolve();
+      if (mailboxReloadRunning) {
+        mailboxReloadAgain = true;
+        return mailboxReloadRunning;
+      }
+      mailboxReloadRunning = (async () => {
+        do {
+          mailboxReloadAgain = false;
+          try {
+            // Keyset-Paginierung: auch bei mehr als 1000 Punkten vollständig laden.
+            const nextRows = new Map();
+            let lastId = null;
+            while (true) {
+              let query = db.from('mailboxes')
+                .select('id,latitude,longitude,count')
+                .order('id', { ascending: true })
+                .limit(500);
+              if (lastId !== null) query = query.gt('id', lastId);
+              const { data, error } = await query;
+              if (error) throw error;
+              if (!Array.isArray(data)) throw new Error('Keine gültige Datenbankantwort.');
+              if (!data.length) break;
+              for (const row of data) nextRows.set(row.id, row);
+              const nextId = data[data.length - 1].id;
+              if (nextId === lastId) throw new Error('Unvollständige Datenbankabfrage.');
+              lastId = nextId;
+            }
+            mailboxRows = nextRows;
+            mailboxReady = true;
+            drawMailboxes();
+            mb('mailboxInfo').textContent = mailboxRows.size + ' Briefkastenstandorte';
+          } catch (error) {
+            console.error('Briefkastendaten', error);
+            mailboxReady = false;
+            mb('mailboxInfo').textContent = mailboxRows.size
+              ? 'Briefkastendaten nicht aktuell – letzte geladene Ansicht.'
+              : 'Briefkastendaten konnten nicht geladen werden.';
+          }
+          updateMailboxControls();
+        } while (mailboxReloadAgain);
+      })().finally(() => { mailboxReloadRunning = null; });
+      return mailboxReloadRunning;
+    }
+
+    function startMailboxSync() {
+      if (!live) {
+        mb('mailboxInfo').textContent = 'Briefkastenebene benötigt die Supabase-Verbindung.';
+        return;
+      }
+      mb('mailboxInfo').textContent = 'Briefkästen werden geladen …';
+      db.channel('mailbox-updates')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mailboxes' }, () => {
+          void reloadMailboxes();
+        })
+        .subscribe(status => {
+          if (status === 'SUBSCRIBED') void reloadMailboxes();
+        });
+      void reloadMailboxes();
+      // Zusätzliche Aktualisierung nach Verbindungsunterbrechung bzw. Tab-Wechsel.
+      setInterval(() => { if (!document.hidden) void reloadMailboxes(); }, 30000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) void reloadMailboxes();
+      });
+    }
+
+    function startMailboxPlacement(mode, original = null, count = null) {
+      if (!mailboxCanEdit() || mailboxBusy) return;
+      closeMailboxEditor();
+      mb('mailboxes').checked = true;
+      if (!map.hasLayer(mailboxLayer)) mailboxLayer.addTo(map);
+      mailboxPlacement = { mode, original, count };
+      mb('mailboxPlacement').hidden = false;
+      mb('mailboxPrompt').textContent = mode === 'add'
+        ? 'Tippe auf die Position der Außenbriefkästen.'
+        : 'Tippe auf die neue Position der Markierung.';
+      map.getContainer().classList.add('mailbox-placing');
+      updateMailboxControls();
+    }
+
+    function cancelMailboxPlacement() {
+      mailboxPlacement = null;
+      mb('mailboxPlacement').hidden = true;
+      map.getContainer().classList.remove('mailbox-placing');
+      mb('mailboxAdd').disabled = !mailboxCanEdit() || mailboxBusy;
+    }
+
+    function pickMailboxLocation(latlng) {
+      if (!mailboxPlacement) return;
+      if (!mailboxCanEdit()) {
+        cancelMailboxPlacement();
+        return;
+      }
+      const placement = mailboxPlacement;
+      cancelMailboxPlacement();
+      openMailboxEditor(placement.original, {
+        latitude: latlng.lat, longitude: latlng.lng
+      }, placement.count);
+    }
+
+    mb('mailboxAdd').onclick = () => startMailboxPlacement('add');
+    mb('mailboxCancelPlacement').onclick = cancelMailboxPlacement;
+    map.on('click', event => { if (mailboxPlacement) pickMailboxLocation(event.latlng); });
+
+    function openMailboxEditor(row, position = null, draftCount = null) {
+      if (mailboxBusy) return;
+      const isNew = !row;
+      if (isNew && !mailboxCanEdit()) return;
+      const coordinates = position || row;
+      const count = position ? draftCount : row.count;
+      mailboxDraft = {
+        original: row ? { ...row } : null,
+        latitude: coordinates.latitude,
+        longitude: coordinates.longitude
+      };
+      mb('mailboxTitle').textContent = isNew ? 'Außenbriefkästen hinzufügen'
+        : position ? 'Neue Position bestätigen' : 'Außenbriefkästen';
+      mb('mailboxCount').value = count === null ? '' : String(count);
+      mb('mailboxUnknown').checked = count === null && !isNew;
+      mb('mailboxError').textContent = '';
+      mb('mailboxEditor').style.display = 'flex';
+      updateMailboxForm();
+      if (mailboxCanEdit() && !mb('mailboxUnknown').checked) mb('mailboxCount').focus();
+      else mb('mailboxClose').focus();
+    }
+
+    function closeMailboxEditor() {
+      if (mailboxBusy) return;
+      mailboxDraft = null;
+      mb('mailboxEditor').style.display = 'none';
+      mb('mailboxError').textContent = '';
+    }
+
+    function updateMailboxForm() {
+      const editable = mailboxCanEdit();
+      const original = mailboxDraft?.original;
+      mb('mailboxReadOnly').hidden = editable;
+      mb('mailboxCount').disabled = !editable || mailboxBusy || mb('mailboxUnknown').checked;
+      mb('mailboxCount').required = editable && !mb('mailboxUnknown').checked;
+      mb('mailboxUnknown').disabled = !editable || mailboxBusy;
+      mb('mailboxSave').hidden = !editable;
+      mb('mailboxMove').hidden = !editable || !original;
+      mb('mailboxDelete').hidden = !editable || !original;
+      for (const id of ['mailboxSave', 'mailboxMove', 'mailboxDelete', 'mailboxClose']) {
+        mb(id).disabled = mailboxBusy;
+      }
+    }
+
+    mb('mailboxUnknown').onchange = () => {
+      updateMailboxForm();
+      if (!mb('mailboxUnknown').checked) mb('mailboxCount').focus();
+    };
+    mb('mailboxClose').onclick = closeMailboxEditor;
+    mb('mailboxEditor').addEventListener('click', event => {
+      if (event.target === mb('mailboxEditor')) closeMailboxEditor();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        if (mailboxDraft) closeMailboxEditor();
+        else if (mailboxPlacement) cancelMailboxPlacement();
+      }
+    });
+
+    function readMailboxCount() {
+      if (mb('mailboxUnknown').checked) return null;
+      const input = mb('mailboxCount');
+      const count = Number(input.value);
+      if (!input.value.trim() || !Number.isInteger(count) || count < 1 || count > 2147483647) {
+        mb('mailboxError').textContent = 'Bitte eine positive ganze Zahl eingeben oder „Anzahl unbekannt“ wählen.';
+        input.focus();
+        throw new Error('Ungültige Anzahl');
+      }
+      return count;
+    }
+
+    mb('mailboxMove').onclick = () => {
+      if (!mailboxCanEdit() || mailboxBusy || !mailboxDraft?.original) return;
+      let count;
+      try { count = readMailboxCount(); } catch { return; }
+      startMailboxPlacement('move', mailboxDraft.original, count);
+    };
+
+    // Vergleich mit dem ursprünglichen Datensatz schützt vor stillem Überschreiben
+    // zeitgleicher Änderungen anderer Helfer.
+    function matchOriginal(query, original) {
+      query = query.eq('id', original.id)
+        .eq('latitude', original.latitude)
+        .eq('longitude', original.longitude);
+      return original.count === null ? query.is('count', null) : query.eq('count', original.count);
+    }
+
+    async function writeMailbox(remove = false) {
+      if (!mailboxCanEdit() || mailboxBusy || !mailboxDraft) return;
+      const draft = mailboxDraft;
+      if (remove && (!draft.original || !confirm('Diese Briefkastenmarkierung wirklich löschen?'))) return;
+      let values = null;
+      if (!remove) {
+        let count;
+        try { count = readMailboxCount(); } catch { return; }
+        values = { latitude: draft.latitude, longitude: draft.longitude, count };
+      }
+      mailboxBusy = true;
+      updateMailboxControls();
+      mb('mailboxError').textContent = 'Wird gespeichert …';
+      let succeeded = false;
+      try {
+        let query;
+        if (remove) query = matchOriginal(db.from('mailboxes').delete(), draft.original);
+        else if (draft.original) query = matchOriginal(db.from('mailboxes').update(values), draft.original);
+        else query = db.from('mailboxes').insert(values);
+        const { data, error } = await query.select('id,latitude,longitude,count').maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('Der Standort wurde inzwischen verändert oder du hast keine Bearbeitungsrechte mehr. Bitte schließe das Fenster und öffne ihn erneut.');
+        if (remove) mailboxRows.delete(data.id);
+        else mailboxRows.set(data.id, data);
+        drawMailboxes();
+        mb('mailboxInfo').textContent = mailboxRows.size + ' Briefkastenstandorte';
+        succeeded = true;
+      } catch (error) {
+        mb('mailboxError').textContent = 'Speichern fehlgeschlagen: ' + (error.message || String(error));
+      } finally {
+        mailboxBusy = false;
+        if (succeeded) closeMailboxEditor();
+        updateMailboxControls();
+        void reloadMailboxes();
+      }
+    }
+
+    mb('mailboxForm').addEventListener('submit', event => {
+      event.preventDefault();
+      void writeMailbox();
+    });
+    mb('mailboxDelete').onclick = () => { void writeMailbox(true); };
+
+
 
 
     /* ========================================
@@ -751,7 +1070,14 @@
           }),
 
           onEachFeature: (f, l) =>
-            l.on('click', () => openPanel(f))
+            l.on('click', event => {
+              if (mailboxPlacement) {
+                L.DomEvent.stopPropagation(event);
+                pickMailboxLocation(event.latlng);
+              } else {
+                openPanel(f);
+              }
+            })
         }
       ).addTo(map);
 
@@ -960,6 +1286,7 @@
       document.getElementById('login').hidden = !!s;
 
       document.getElementById('logout').hidden = !s;
+      updateMailboxControls();
 
     }
 
@@ -1021,6 +1348,7 @@
        ======================================== */
 
     draw();
+    startMailboxSync();
 
   </script>
 
