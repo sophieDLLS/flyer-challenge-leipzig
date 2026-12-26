@@ -377,6 +377,15 @@
     #mailboxSave { background: #7e22ce; color: white; border-color: #7e22ce; }
     #mailboxDelete { color: #a61b27; }
     #mailboxError { color: #a61b27; font-size: 13px; overflow-wrap: anywhere; min-height: 1.25em; }
+    #wave { flex: 1 1 330px; max-width: 440px; min-width: 0; }
+    #waveAdminButton, #waveCreate { background: var(--wine); border-color: var(--wine); color: white; }
+    #waveInfo { color: #7d2239; font-size: 13px; font-weight: 650; }
+    #waveInfo[hidden], #waveAdminButton[hidden], #waveAdminSetup[hidden] { display: none; }
+    #waveAdminModal .panel { max-height: 90dvh; overflow-y: auto; }
+    #waveAdminName { width: 100%; margin-top: 6px; }
+    #waveAdminError { font-size: 13px; overflow-wrap: anywhere; }
+    #waveAdminModal .wave-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+    #waveAdminModal .wave-actions button { margin: 0; }
   </style>
 </head>
 
@@ -444,7 +453,11 @@
 
   <div class="controls">
 
-    <select id="district">
+    <select id="wave" aria-label="Verteilwelle" disabled>
+      <option>Verteilwellen werden geladen …</option>
+    </select>
+
+    <select id="district" aria-label="Stadtteil">
       <option value="">Alle Stadtteile</option>
       <option>Connewitz</option>
       <option>Südvorstadt</option>
@@ -457,6 +470,8 @@
 
     <button id="mailboxAdd" type="button" hidden disabled>+ Briefkasten hinzufügen</button>
 
+    <button id="waveAdminButton" type="button" hidden>Wellen verwalten</button>
+    <button id="waveAdminSetup" type="button" hidden>Meine Admin-ID anzeigen</button>
     <button id="login">Helfer-Anmeldung</button>
 
     <button id="logout" hidden>Abmelden</button>
@@ -469,6 +484,8 @@
   <!-- ========================================
        11. KARTE
        ======================================== -->
+
+  <div id="waveInfo" class="notice" role="status" hidden></div>
 
   <div id="mailboxPlacement" hidden>
     <strong id="mailboxPrompt"></strong>
@@ -523,6 +540,24 @@
           <button type="button" id="mailboxClose">Schließen</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div class="modal" id="waveAdminModal" role="dialog" aria-modal="true" aria-labelledby="waveAdminTitle">
+    <div class="panel">
+      <strong id="waveAdminTitle">Verteilwellen verwalten</strong>
+      <form id="waveAdminForm">
+        <p><label for="waveAdminName">Name der neuen Verteilwelle</label>
+        <input id="waveAdminName" type="text" maxlength="100" required placeholder="z. B. Verteilwelle 3" autocomplete="off"></p>
+        <button id="waveCreate" type="submit">Welle anlegen</button>
+      </form>
+      <hr>
+      <p>Ausgewählte Welle: <strong id="waveAdminCurrent"></strong></p>
+      <div class="wave-actions">
+        <button id="waveArchive" type="button">Welle archivieren</button>
+        <button id="waveAdminClose" type="button">Schließen</button>
+      </div>
+      <p id="waveAdminError" role="status"></p>
     </div>
   </div>
 
@@ -582,6 +617,325 @@
     let selected = null;
     let session = null;
     let allowed = false;
+
+    // Verteilwellen teilen die Geometrien und Briefkästen, nicht die Straßenstatus.
+    const FIRST_WAVE = '00000000-0000-4000-8000-000000000001';
+    const waveEl = id => document.getElementById(id);
+    const validStatus = status => Object.hasOwn(COLORS, status) ? status : 'offen';
+    let originalStreetStatus = new Map();
+    let waveRows = new Map();
+    let waveListReady = false;
+    let activeWaveId = null;
+    let waveReady = false;
+    let waveLoadMessage = 'Verteilwellen werden geladen …';
+    let waveListProblem = '';
+    let waveListRequest = 0;
+    let waveStatusRequest = 0;
+    let waveWriting = false;
+    let waveAdmin = false;
+    let waveAdminRequest = 0;
+    let waveAdminBusy = false;
+    let waveTimer = null;
+
+    function orderedWaves() {
+      return [...waveRows.values()].sort((a,b) =>
+        a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    }
+    function canEditWave() {
+      const row = waveRows.get(activeWaveId);
+      return !!(live && allowed && waveReady && waveListReady
+        && row && !row.archived && source !== example && !waveWriting);
+    }
+    function canAdminWaves() {
+      return !!(live && allowed && waveAdmin && waveListReady);
+    }
+    function updateWaveControls() {
+      const select = waveEl('wave');
+      select.replaceChildren();
+      if (!waveRows.size) {
+        const option = document.createElement('option');
+        option.textContent = waveListProblem || 'Verteilwellen werden geladen …';
+        option.value = '';
+        select.append(option);
+      } else {
+        for (const row of orderedWaves()) {
+          const option = document.createElement('option');
+          option.value = row.id;
+          option.textContent = row.name + (row.archived ? ' (Archiv)' : '');
+          select.append(option);
+        }
+        select.value = activeWaveId || '';
+      }
+      select.disabled = !waveListReady || waveWriting || waveAdminBusy;
+      const row = waveRows.get(activeWaveId);
+      waveEl('waveInfo').textContent = waveListProblem || (!waveReady ? waveLoadMessage
+        : row?.archived ? 'Archivierte Verteilwelle – nur Ansicht.' : '');
+      waveEl('waveInfo').hidden = !waveEl('waveInfo').textContent;
+      waveEl('waveAdminButton').hidden = !canAdminWaves();
+      waveEl('waveAdminButton').disabled = waveAdminBusy || waveWriting;
+      waveEl('waveAdminSetup').hidden = !(live && allowed && session && location.hash === '#admin-setup');
+      if (waveEl('waveAdminModal').style.display === 'flex') {
+        if (!canAdminWaves() && !waveAdminBusy) closeWaveAdmin();
+        else updateWaveAdminForm();
+      }
+      if (selected && waveEl('modal').style.display === 'flex') {
+        updateStreetButtons();
+      }
+    }
+
+    function updateStreetButtons() {
+      const row = waveRows.get(activeWaveId);
+      waveEl('hint').textContent = !live || !waveReady || !waveListReady
+        ? 'Straßenstatus ist derzeit nicht verfügbar.'
+        : row?.archived ? 'Diese Verteilwelle ist archiviert. Keine Bearbeitung möglich.'
+        : !allowed ? 'Nur freigeschaltete Helfer dürfen den Status ändern.'
+        : waveWriting ? 'Status wird gespeichert …'
+        : 'Status für ' + row.name + ' wählen:';
+      for (const button of waveEl('choices').querySelectorAll('button')) button.disabled = !canEditWave();
+    }
+
+    function applyWaveStatus(rows, id) {
+      const byStreet = new Map(rows.map(row => [String(row.id), validStatus(row.status)]));
+      for (const f of features) {
+        const key = String(f.properties.id);
+        f.properties.status = byStreet.get(key)
+          || (id === FIRST_WAVE ? originalStreetStatus.get(key) : 'offen')
+          || 'offen';
+      }
+    }
+
+    function rememberWave(id) {
+      try { localStorage.setItem('flyerkarte-distribution-wave', id); } catch {}
+    }
+    function rememberedWave() {
+      try { return localStorage.getItem('flyerkarte-distribution-wave'); } catch { return null; }
+    }
+
+    async function selectWave(id) {
+      if (!waveRows.has(id) || waveWriting) return;
+      if (activeWaveId !== id) {
+        activeWaveId = id;
+        waveStatusRequest++;
+        waveReady = false;
+        waveLoadMessage = 'Straßenstatus wird geladen …';
+        for (const f of features) f.properties.status = 'offen';
+        if (typeof window.closePanel === 'function') window.closePanel();
+        rememberWave(id);
+        draw();
+      }
+      updateWaveControls();
+      await refreshWaveStatus();
+    }
+
+    async function refreshWaveStatus() {
+      if (!live || !activeWaveId || !waveListReady) return;
+      const id = activeWaveId;
+      const request = ++waveStatusRequest;
+      try {
+        const rows = [];
+        let lastId = null;
+        while (true) {
+          let query = db.from('wave_street_status').select('id,status')
+            .eq('wave_id', id).order('id', { ascending: true }).limit(500);
+          if (lastId !== null) query = query.gt('id', lastId);
+          const { data, error } = await query;
+          if (request !== waveStatusRequest || id !== activeWaveId) return;
+          if (error) throw error;
+          if (!Array.isArray(data)) throw new Error('Ungültige Antwort.');
+          if (!data.length) break;
+          rows.push(...data);
+          const nextId = data[data.length - 1].id;
+          if (nextId === lastId) throw new Error('Unvollständige Statusabfrage.');
+          lastId = nextId;
+        }
+        if (request !== waveStatusRequest || id !== activeWaveId) return;
+        applyWaveStatus(rows, id);
+        waveReady = true;
+        waveLoadMessage = '';
+        draw();
+        updateWaveControls();
+      } catch (error) {
+        if (request !== waveStatusRequest || id !== activeWaveId) return;
+        waveReady = false;
+        waveLoadMessage = 'Straßenstatus konnte nicht geladen werden: ' + (error.message || String(error));
+        draw();
+        updateWaveControls();
+      }
+    }
+
+    async function refreshWaveList() {
+      if (!live) return;
+      const request = ++waveListRequest;
+      try {
+        const { data, error } = await db.from('distribution_waves')
+          .select('id,name,archived,created_at').order('created_at').order('id');
+        if (request !== waveListRequest) return;
+        if (error) throw error;
+        if (!data?.length) throw new Error('Keine Verteilwellen eingerichtet.');
+        waveRows = new Map(data.map(row => [row.id, row]));
+        waveListReady = true;
+        waveListProblem = '';
+        if (!waveRows.has(activeWaveId)) {
+          const stored = rememberedWave();
+          const next = waveRows.has(stored) ? stored
+            : (orderedWaves().find(row => !row.archived) || orderedWaves()[0]).id;
+          await selectWave(next);
+        } else {
+          updateWaveControls();
+          await refreshWaveStatus();
+        }
+      } catch (error) {
+        if (request !== waveListRequest) return;
+        waveListReady = false;
+        waveListProblem = 'Verteilwellen konnten nicht geladen werden: ' + (error.message || String(error));
+        waveReady = false;
+        waveLoadMessage = 'Straßenstatus nicht verfügbar.';
+        draw();
+        updateWaveControls();
+      }
+    }
+
+    function scheduleWaveRefresh() {
+      clearTimeout(waveTimer);
+      waveTimer = setTimeout(() => { void refreshWaveList(); }, 180);
+    }
+    function startWaveSync() {
+      if (!live) {
+        waveListProblem = 'Verteilwellen benötigen die Supabase-Verbindung.';
+        waveLoadMessage = 'Keine Live-Verbindung.';
+        updateWaveControls();
+        return;
+      }
+      db.channel('distribution-wave-updates')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'distribution_waves' }, scheduleWaveRefresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'wave_street_status' }, scheduleWaveRefresh)
+        .subscribe(status => { if (status === 'SUBSCRIBED') scheduleWaveRefresh(); });
+      void refreshWaveList();
+      setInterval(() => { if (!document.hidden) void refreshWaveList(); }, 30000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          void refreshWaveList();
+          void refreshWaveAdmin();
+        }
+      });
+    }
+    waveEl('wave').onchange = event => { void selectWave(event.target.value); };
+    window.addEventListener('hashchange', updateWaveControls);
+
+    async function refreshWaveAdmin() {
+      const request = ++waveAdminRequest;
+      const uid = session?.user?.id;
+      if (!live || !allowed || !uid) {
+        waveAdmin = false;
+        updateWaveControls();
+        return;
+      }
+      try {
+        const { data, error } = await db.from('wave_admins')
+          .select('user_id').eq('user_id', uid).maybeSingle();
+        if (request !== waveAdminRequest || session?.user?.id !== uid) return;
+        waveAdmin = !error && !!data;
+      } catch {
+        if (request !== waveAdminRequest || session?.user?.id !== uid) return;
+        waveAdmin = false;
+      }
+      updateWaveControls();
+    }
+
+    waveEl('waveAdminSetup').onclick = () => {
+      if (allowed && session?.user?.id) {
+        prompt('Deine Benutzer-ID für die einmalige Administrator-Freigabe in Supabase:', session.user.id);
+      }
+    };
+
+    function closeWaveAdmin() {
+      if (waveAdminBusy) return;
+      waveEl('waveAdminModal').style.display = 'none';
+      waveEl('waveAdminError').textContent = '';
+    }
+    function updateWaveAdminForm() {
+      const row = waveRows.get(activeWaveId);
+      waveEl('waveAdminCurrent').textContent = row ? row.name : 'Keine Verteilwelle ausgewählt';
+      waveEl('waveArchive').textContent = row?.archived ? 'Welle reaktivieren' : 'Welle archivieren';
+      waveEl('waveArchive').disabled = !canAdminWaves() || !row || waveAdminBusy;
+      waveEl('waveAdminName').disabled = !canAdminWaves() || waveAdminBusy;
+      waveEl('waveCreate').disabled = !canAdminWaves() || waveAdminBusy;
+      waveEl('waveAdminClose').disabled = waveAdminBusy;
+    }
+    waveEl('waveAdminButton').onclick = () => {
+      if (!canAdminWaves()) return;
+      waveEl('waveAdminName').value = '';
+      waveEl('waveAdminError').textContent = '';
+      waveEl('waveAdminModal').style.display = 'flex';
+      updateWaveAdminForm();
+      waveEl('waveAdminName').focus();
+    };
+    waveEl('waveAdminClose').onclick = closeWaveAdmin;
+    waveEl('waveAdminModal').addEventListener('click', event => {
+      if (event.target === waveEl('waveAdminModal')) closeWaveAdmin();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && waveEl('waveAdminModal').style.display === 'flex') closeWaveAdmin();
+    });
+    waveEl('waveAdminForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!canAdminWaves() || waveAdminBusy) return;
+      const name = waveEl('waveAdminName').value.trim();
+      if (!name || [...name].length > 100) {
+        waveEl('waveAdminError').textContent = 'Bitte einen Namen mit 1–100 Zeichen eingeben.';
+        return;
+      }
+      waveAdminBusy = true;
+      waveEl('waveAdminError').textContent = 'Wird angelegt …';
+      updateWaveControls();
+      let newId = null;
+      try {
+        const { data, error } = await db.from('distribution_waves')
+          .insert({name}).select('id,name,archived,created_at').single();
+        if (error) throw error;
+        if (!data) throw new Error('Keine neue Welle zurückgegeben.');
+        waveListRequest++; // Ältere Listenabfragen dürfen die neue Welle nicht ausblenden.
+        waveRows.set(data.id, data);
+        newId = data.id;
+      } catch (error) {
+        waveEl('waveAdminError').textContent = 'Anlegen fehlgeschlagen: ' + (error.message || String(error));
+      } finally {
+        waveAdminBusy = false;
+        if (newId) {
+          closeWaveAdmin();
+          await selectWave(newId);
+        } else updateWaveControls();
+        scheduleWaveRefresh();
+      }
+    });
+    waveEl('waveArchive').onclick = async () => {
+      const row = waveRows.get(activeWaveId);
+      if (!canAdminWaves() || waveAdminBusy || !row) return;
+      const next = !row.archived;
+      if (!confirm(next
+        ? 'Diese Welle archivieren? Der Fortschritt bleibt erhalten und ist dann schreibgeschützt.'
+        : 'Diese Welle wieder zur Bearbeitung freigeben?')) return;
+      waveAdminBusy = true;
+      waveEl('waveAdminError').textContent = 'Wird gespeichert …';
+      updateWaveControls();
+      try {
+        const { data, error } = await db.from('distribution_waves')
+          .update({archived: next}).eq('id', row.id).select('id,name,archived,created_at').maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('Keine Änderung erlaubt oder Welle nicht gefunden.');
+        waveListRequest++; // Veraltete Archivzustände verwerfen.
+        waveRows.set(data.id, data);
+        waveEl('waveAdminError').textContent = next ? 'Welle archiviert.' : 'Welle reaktiviert.';
+      } catch (error) {
+        waveEl('waveAdminError').textContent = 'Speichern fehlgeschlagen: ' + (error.message || String(error));
+      } finally {
+        waveAdminBusy = false;
+        updateWaveControls();
+        scheduleWaveRefresh();
+      }
+    };
+
+
 
     // Briefkästen sind eine eigenständige Ebene mit Supabase als Datenquelle (Korrektur 2).
     const mb = id => document.getElementById(id);
@@ -1001,71 +1355,17 @@
        UND LIVE-AKTUALISIERUNGEN EMPFANGEN
        ======================================== */
 
+    originalStreetStatus = new Map(features.map(f => [String(f.properties.id), validStatus(f.properties.status)]));
+    for (const f of features) f.properties.status = 'offen';
+
     if (live) {
-
- document.getElementById('mode').textContent =
-  'Gemeinsam Flyer verteilen - Status live verfolgen. Änderungen werden für alle auf der Karte gespeichert!';
-
+      document.getElementById('mode').textContent =
+        'Gemeinsam Flyer verteilen - Status live verfolgen. Änderungen werden für alle auf der Karte gespeichert!';
       await redeemInvitation();
       await refreshSession();
-
-      const { data, error: readError } = await db
-        .from('street_status')
-        .select('id,status');
-
-      if (readError) {
-        document.getElementById('notice').textContent =
-          'Supabase-Lesefehler: ' + readError.message;
-      }
-
-      if (source === example) {
-        document.getElementById('notice').textContent =
-          'ACHTUNG: Die Straßen-Datei fehlt. Es werden nur 3 Demoabschnitte angezeigt.';
-      }
-
-      for (const row of data || []) {
-        const f = features.find(f => f.properties.id === row.id);
-
-        if (f) {
-          f.properties.status = row.status;
-        }
-      }
-
-      db.channel('status-updates')
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'street_status'
-          },
-          async () => {
-
-            const { data } = await db
-              .from('street_status')
-              .select('id,status');
-
-            for (const row of data || []) {
-              const f = features.find(
-                f => f.properties.id === row.id
-              );
-
-              if (f) {
-                f.properties.status = row.status;
-              }
-            }
-
-            draw();
-          }
-        )
-        .subscribe();
-
     } else {
-
       document.getElementById('login').hidden = true;
-
     }
-
 
     /* ========================================
        21. KARTE UND FORTSCHRITT ZEICHNEN
@@ -1115,7 +1415,7 @@
       document.getElementById('fill').style.width = percent + '%';
       document.getElementById('rocket').style.left = percent + '%';
       const celebration = document.getElementById('celebration');
-      const complete = visible.length > 0 && done === visible.length;
+      const complete = waveReady && visible.length > 0 && done === visible.length;
       if (complete && celebration.hidden) {
         for (let i = 0; i < 18; i++) {
           const piece = document.createElement('span');
@@ -1133,7 +1433,9 @@
       celebration.hidden = !complete;
 
       document.getElementById('progress').textContent =
-        `${done} von ${visible.length} Abschnitten fertig (${visible.length ? Math.round(done / visible.length * 100) : 0} %) `;
+        waveReady
+          ? `${done} von ${visible.length} Abschnitten fertig (${visible.length ? Math.round(done / visible.length * 100) : 0} %) `
+          : 'Fortschritt wird geladen / ist nicht verfügbar';
     }
 
 
@@ -1163,10 +1465,7 @@
       document.getElementById('street').textContent =
         `${f.properties.name || 'Straßenabschnitt'} · ${f.properties.district || ''}`;
 
-      document.getElementById('hint').textContent =
-        live && !allowed
-          ? 'Nur freigeschaltete Helfer dürfen den Status ändern.'
-          : 'Status wählen:';
+      document.getElementById('hint').textContent = '';
 
       const choices = document.getElementById('choices');
 
@@ -1184,7 +1483,7 @@
 
         b.style.borderLeft = `9px solid ${COLORS[status]}`;
 
-        b.disabled = live && !allowed;
+        b.disabled = !canEditWave();
 
         b.onclick = () => changeStatus(status);
 
@@ -1192,6 +1491,7 @@
       }
 
       document.getElementById('modal').style.display = 'flex';
+      updateStreetButtons();
 
     }
 
@@ -1201,42 +1501,32 @@
        ======================================== */
 
     async function changeStatus(status) {
-
-      if (!selected) {
-        return;
-      }
-
-      if (live) {
-
-        if (!allowed) {
-          return;
+      if (!selected || !canEditWave() || !Object.hasOwn(COLORS, status)) return;
+      const street = selected;
+      const id = activeWaveId;
+      waveWriting = true;
+      updateWaveControls();
+      try {
+        const { data, error } = await db.rpc('set_wave_street_status', {
+          p_wave: id,
+          p_street: String(street.properties.id),
+          p_status: status
+        });
+        if (error) throw error;
+        if (data !== true) throw new Error('Speicherung nicht bestätigt.');
+        if (activeWaveId === id) {
+          waveStatusRequest++;
+          street.properties.status = status;
+          draw();
+          closePanel();
         }
-
-        const { error } = await db
-          .from('street_status')
-          .upsert(
-            {
-              id: selected.properties.id,
-              status
-            },
-            {
-              onConflict: 'id'
-            }
-          );
-
-        if (error) {
-          alert('Speichern fehlgeschlagen: ' + error.message);
-          return;
-        }
-
+      } catch (error) {
+        alert('Speichern fehlgeschlagen: ' + (error.message || String(error)));
+      } finally {
+        waveWriting = false;
+        updateWaveControls();
+        scheduleWaveRefresh();
       }
-
-      selected.properties.status = status;
-
-      draw();
-
-      closePanel();
-
     }
 
 
@@ -1246,6 +1536,7 @@
 
     window.closePanel = () => {
       document.getElementById('modal').style.display = 'none';
+      selected = null;
     };
 
 
@@ -1313,6 +1604,7 @@
 
       document.getElementById('logout').hidden = !s;
       updateMailboxControls();
+      await refreshWaveAdmin();
 
     }
 
@@ -1375,6 +1667,7 @@
 
     draw();
     startMailboxSync();
+    startWaveSync();
 
   </script>
 
